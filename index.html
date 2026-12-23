@@ -136,8 +136,13 @@ main .wrap{padding-block:14px 260px}
 .chip-x{border:0;background:none;padding:9px 12px 9px 6px;color:var(--muted);cursor:pointer;font-size:.9rem}
 .amt-s{font-family:var(--f-num);font-weight:700;font-variant-numeric:tabular-nums;color:var(--accent)}
 .hitem .note b{font-weight:700}
+.sumcard{padding:12px;border-radius:12px;border:1px solid var(--accent);background:color-mix(in srgb,var(--accent) 10%,var(--bg));margin-bottom:18px}
+.sumcard .top{display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap}
+.sumcard .amt-s{font-size:1.4rem}
+.ditem.none{opacity:.6}
 .datebox{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px;font-size:.78rem;color:var(--muted)}
 .datebox .field{width:100%;color:var(--fg)}
+.group > .field,.datebox .field{flex:none}  /* in a column, flex:1 would override the height */
 textarea.field{height:160px;padding:10px;font-family:var(--f-num);font-size:.82rem;resize:vertical;width:100%}
 
 .toast{position:fixed;left:50%;bottom:calc(230px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);z-index:30;background:var(--fg);color:var(--bg);
@@ -208,7 +213,8 @@ body{margin:0}
     denoms: STD.map(v => ({v, on: v >= 500, custom:false})),
     counts: {}, sep: ',', theme: 'system', order: 'desc', history: [],
     labels: ['Utama','Jumat','Taman','Parkir'], lastLabel: '',
-    rekapHead: 'Alhamdulillah kencleng minggu ini:'
+    rekapHead: 'Alhamdulillah kencleng minggu ini:',
+    gabSel: null  // labels ticked in Rekap > Gabungan; null = all
   });
   let S;
   try { S = Object.assign(defaults(), JSON.parse(localStorage.getItem(KEY) || 'null') || {}); } catch(e){ S = defaults(); }
@@ -428,51 +434,92 @@ body{margin:0}
   const rpDot = n => 'Rp. ' + String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
   const ymd = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
   const dayStart = s => { const [y,m,d] = s.split('-').map(Number); return new Date(y, m-1, d).getTime(); };
+  const daysAgo = n => { const d = new Date(); return ymd(new Date(d.getFullYear(), d.getMonth(), d.getDate() - n)); };
+  const monthDay = (m, day) => { const d = new Date(); return ymd(new Date(d.getFullYear(), d.getMonth() + m, day)); };
+  const RANGES = {
+    today: ['Hari ini', () => [daysAgo(0), daysAgo(0)]],
+    yesterday: ['Kemarin', () => [daysAgo(1), daysAgo(1)]],
+    week: ['7 hari', () => [daysAgo(6), daysAgo(0)]],
+    month: ['Bulan ini', () => [monthDay(0, 1), daysAgo(0)]],
+    lastMonth: ['Bulan lalu', () => [monthDay(-1, 1), monthDay(0, 0)]]
+  };
+  // Two modes: 'laporan' = latest count per kencleng; 'gabungan' = sum of every counting day in the range, for the ticked kencleng
   function openRekap(){
-    const today = ymd(new Date());
-    let from = today, to = today, latest = {}, order = [], sel = {};
-    const text = () => [S.rekapHead, ...order.filter(l => sel[l]).map((l,i) => `${i+1}. ${l} ${rpDot(latest[l].total)}`)].join('\n');
+    const quick = { laporan: ['today','yesterday','week'], gabungan: ['today','week','month','lastMonth'] };
+    let mode = 'laporan', [from, to] = RANGES.today[1](), data = {}, order = [], sel = {};
+    const chosen = () => order.filter(l => sel[l] && data[l]);
+    const sum = () => chosen().reduce((a,l) => a + data[l].total, 0);
+    const day = s => new Date(dayStart(s)).toLocaleDateString('id-ID', {day:'numeric',month:'short',year:'numeric'});
+    const text = () => {
+      const lines = chosen().map((l,i) => `${i+1}. ${l} ${rpDot(data[l].total)}`);
+      if (mode === 'laporan') return [S.rekapHead, ...lines].join('\n');
+      return [`Rekap gabungan kencleng ${from === to ? day(from) : day(from) + ' s.d. ' + day(to)}:`, ...lines, `Total ${rpDot(sum())}`].join('\n');
+    };
     openSheet(`<div class="sheet-head"><h2>Rekap kencleng</h2><button class="btn ghost" data-close>Tutup</button></div>
+      <div class="group"><div class="seg" id="rMode"><button data-m="laporan">Laporan</button><button data-m="gabungan">Gabungan</button></div></div>
       <div class="group"><span class="glabel">Rentang waktu</span>
-        <div class="seg" id="rQuick"><button data-q="0">Hari ini</button><button data-q="1">Kemarin</button><button data-q="7">7 hari</button></div>
+        <div class="seg" id="rQuick"></div>
         <div class="addrow">
           <label class="datebox">Dari<input type="date" class="field" id="rFrom"></label>
           <label class="datebox">Sampai<input type="date" class="field" id="rTo"></label>
         </div></div>
-      <div class="group"><label for="rHead">Kalimat pembuka</label><input class="field" id="rHead" maxlength="120"></div>
-      <div class="group"><span class="glabel">Kencleng</span><div class="dlist" id="rList"></div></div>
+      <div class="group" id="rHeadBox"><label for="rHead">Kalimat pembuka</label><input class="field" id="rHead" maxlength="120"></div>
+      <div class="group"><span class="glabel">Kencleng</span><div class="dlist" id="rList"></div>
+        <p class="hint" id="rNote" style="margin:0">Semua hari hitung dalam rentang dijumlahkan. Bila satu kencleng disimpan lebih dari sekali dalam sehari, hanya simpanan terakhir hari itu yang dihitung.</p></div>
+      <div class="sumcard" id="rSum" aria-live="polite"><div class="top"><span class="tlabel" id="rSumL"></span><span class="amt-s" id="rSumV"></span></div><div class="words" id="rSumW"></div></div>
       <div id="rResult">
         <div class="group"><span class="glabel">Hasil</span><textarea class="field" id="rOut" readonly></textarea></div>
         <div class="addrow"><button class="btn" id="rCopy" style="flex:1">Salin</button><a class="btn ghost" id="rWa" target="_blank" rel="noopener" style="flex:1;display:grid;place-items:center;text-decoration:none">WhatsApp</a></div>
       </div>`, () => {
-        const upd = () => { const t = text(); $('rOut').value = t; $('rWa').href = 'https://wa.me/?text=' + encodeURIComponent(t); };
+        const upd = () => {
+          const t = text(), n = chosen().length, total = sum();
+          $('rOut').value = t; $('rWa').href = 'https://wa.me/?text=' + encodeURIComponent(t);
+          $('rSumL').textContent = `Total ${n} kencleng`; $('rSumV').textContent = rp(total); $('rSumW').textContent = terbilang(total);
+          if (mode === 'gabungan') $('rResult').hidden = !n;
+        };
         const load = () => {
           if (from > to){ const x = from; from = to; to = x; }
+          const gab = mode === 'gabungan';
           $('rFrom').value = from; $('rTo').value = to;
-          const a = dayStart(from), b = dayStart(to) + 864e5;
-          const q = from === to ? (from === today ? '0' : from === ymd(new Date(Date.now()-864e5)) ? '1' : '') : (to === today && from === ymd(new Date(Date.now()-6*864e5)) ? '7' : '');
-          $('rQuick').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x.dataset.q === q));
-          latest = {};
-          S.history.forEach(h => { if (h.at < a || h.at >= b) return; const l = labelOf(h); if (!latest[l]) latest[l] = h; });  // newest-first
-          order = [...S.labels.filter(l => latest[l]), ...Object.keys(latest).filter(l => !S.labels.includes(l))];
-          sel = {}; order.forEach(l => sel[l] = true);
-          $('rList').innerHTML = order.map(l => `<label class="ditem"><input type="checkbox" data-l="${esc(l)}" checked>
+          $('rMode').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x.dataset.m === mode));
+          const q = quick[mode].find(k => { const [f,t] = RANGES[k][1](); return f === from && t === to; });
+          $('rQuick').innerHTML = quick[mode].map(k => `<button data-q="${k}" aria-pressed="${k === q}">${RANGES[k][0]}</button>`).join('');
+          $('rHeadBox').hidden = gab; $('rNote').hidden = !gab;
+          const a = dayStart(from), b = dayStart(to) + 864e5, seen = new Set();
+          data = {};
+          S.history.forEach(h => {  // newest-first
+            if (h.at < a || h.at >= b) return;
+            const l = labelOf(h);
+            if (!gab){ if (!data[l]) data[l] = { total: h.total, at: h.at }; return; }
+            const key = ymd(new Date(h.at)) + '|' + l;
+            if (seen.has(key)) return;
+            seen.add(key);
+            const d = data[l] || (data[l] = { total: 0, days: 0 });
+            d.total += h.total; d.days++;
+          });
+          order = [...S.labels.filter(l => gab || data[l]), ...Object.keys(data).filter(l => !S.labels.includes(l))];
+          sel = {}; order.forEach(l => sel[l] = !gab || !S.gabSel || S.gabSel.includes(l));
+          $('rList').innerHTML = order.map(l => { const d = data[l];
+            return `<label class="ditem${d ? '' : ' none'}"><input type="checkbox" data-l="${esc(l)}" ${sel[l] ? 'checked' : ''}>
             <span class="v" style="font-family:var(--f-body)">${esc(l)}</span>
-            <span style="text-align:right"><span class="amt-s">${rp(latest[l].total)}</span><br><span class="tag">${stamp(new Date(latest[l].at))}</span></span></label>`).join('')
-            || `<div class="empty">Tidak ada hitungan tersimpan ${from === to ? (from === today ? 'hari ini' : 'pada tanggal ini') : 'di rentang ini'}. Hitung kencleng, lalu ketuk Simpan dan pilih labelnya.</div>`;
-          $('rResult').hidden = !order.length;
+            <span style="text-align:right"><span class="amt-s">${rp(d ? d.total : 0)}</span><br><span class="tag">${!d ? 'tidak ada hitungan' : gab ? d.days + ' hari hitung' : stamp(new Date(d.at))}</span></span></label>`; }).join('')
+            || `<div class="empty">Tidak ada hitungan tersimpan ${from === to ? (from === daysAgo(0) ? 'hari ini' : 'pada tanggal ini') : 'di rentang ini'}. Hitung kencleng, lalu ketuk Simpan dan pilih labelnya.</div>`;
+          $('rResult').hidden = $('rSum').hidden = !order.length;
           upd();
         };
         $('rHead').value = S.rekapHead;
         $('rHead').oninput = e => { S.rekapHead = e.target.value; save(); upd(); };
-        $('rQuick').onclick = e => { const b = e.target.closest('button'); if (!b) return;
-          const n = +b.dataset.q;
-          if (n === 1){ from = to = ymd(new Date(Date.now()-864e5)); }
-          else { to = today; from = ymd(new Date(Date.now() - Math.max(0, n-1)*864e5)); }
-          load(); };
+        $('rMode').onclick = e => { const b = e.target.closest('button'); if (!b) return; mode = b.dataset.m; load(); };
+        $('rQuick').onclick = e => { const b = e.target.closest('button'); if (!b) return; [from, to] = RANGES[b.dataset.q][1](); load(); };
         $('rFrom').onchange = e => { if (e.target.value){ from = e.target.value; load(); } };
         $('rTo').onchange = e => { if (e.target.value){ to = e.target.value; load(); } };
-        $('rList').onchange = e => { sel[e.target.dataset.l] = e.target.checked; upd(); };
+        $('rList').onchange = e => {
+          sel[e.target.dataset.l] = e.target.checked;
+          if (mode === 'gabungan'){  // remember the choice, keeping ticked labels that are not listed in this range
+            S.gabSel = [...(S.gabSel || []).filter(l => !order.includes(l)), ...order.filter(l => sel[l])]; save();
+          }
+          upd();
+        };
         $('rCopy').onclick = () => { const t = text();
           try { navigator.clipboard.writeText(t).then(() => toast('Rekap disalin'), () => { $('rOut').focus(); $('rOut').select(); toast('Tekan lama untuk menyalin'); }); }
           catch(_){ $('rOut').focus(); $('rOut').select(); } };

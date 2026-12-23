@@ -1,6 +1,6 @@
 // Hitung Kas service worker: makes the app open offline.
 // Bump VERSION whenever any app file changes, so phones pick up the update.
-const VERSION = 'hitung-kas-v1.1.0';
+const VERSION = 'hitung-kas-v1.2.0';
 const APP_FILES = [
   './',
   './index.html',
