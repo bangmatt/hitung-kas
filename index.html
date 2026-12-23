@@ -77,6 +77,13 @@ main .wrap{padding-block:14px 260px}
 .totalbar .wrap{padding-block:12px 12px;display:flex;flex-direction:column;gap:10px}
 .tline{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
 .tlabel{font-size:.72rem;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+.tleft{display:flex;align-items:baseline;gap:8px;min-width:0}
+/* Saved-status tag: worked out from history, so it survives reloads */
+.stag{display:inline-flex;align-items:center;gap:.3em;min-width:0;padding:2px 9px;border-radius:999px;border:1px solid;font-size:.72rem;font-weight:600;white-space:nowrap}
+.stag .sl{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.tline .meta{flex-shrink:0;white-space:nowrap}
+.stag.ok{color:var(--good);border-color:color-mix(in srgb,var(--good) 45%,transparent);background:color-mix(in srgb,var(--good) 12%,transparent)}
+.stag.no{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 45%,transparent);background:color-mix(in srgb,var(--accent) 12%,transparent)}
 .tval{font-family:var(--f-num);font-weight:700;font-size:clamp(1.6rem,7vw,2.1rem);font-variant-numeric:tabular-nums;color:var(--accent);transition:transform .12s}
 .tval.bump{transform:scale(1.04)}
 .words{font-size:.86rem;color:var(--muted);line-height:1.35;min-height:1.2em}
@@ -176,7 +183,7 @@ body{margin:0}
 <div class="totalbar">
   <div class="wrap">
     <div class="tline">
-      <span class="tlabel">Total</span>
+      <span class="tleft"><span class="tlabel">Total</span><span class="stag" id="stag" hidden></span></span>
       <span class="meta" id="pieces">0 lembar/keping</span>
     </div>
     <div class="tval" id="total" aria-live="polite">Rp0</div>
@@ -284,7 +291,27 @@ body{margin:0}
     lastTotal = total;
     $('actWa').href = 'https://wa.me/?text=' + encodeURIComponent(summary());
     save();
+    updateStatus();
     return total;
+  }
+
+  // Saved-status tag: newest history entry whose counts equal the current counts
+  const sameCounts = (a, b) => {
+    const ka = Object.keys(a).filter(k => a[k]), kb = Object.keys(b || {}).filter(k => b[k]);
+    return ka.length === kb.length && ka.every(k => +a[k] === +b[k]);
+  };
+  function updateStatus(){
+    const el = $('stag');
+    if (!Object.keys(S.counts).some(k => S.counts[k])){ el.hidden = true; return; }
+    const h = S.history.find(x => sameCounts(S.counts, x.counts));
+    el.hidden = false;
+    if (h){
+      const d = new Date(h.at), today = d.toDateString() === new Date().toDateString();
+      const when = d.toLocaleString('id-ID', today ? {hour:'2-digit',minute:'2-digit'} : {day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
+      const part = (t, c) => { const x = document.createElement('span'); x.textContent = t; if (c) x.className = c; return x; };
+      el.className = 'stag ok'; el.title = 'Tersimpan: ' + labelOf(h) + ', ' + when;
+      el.replaceChildren(part('✓'), part(labelOf(h), 'sl'), part('·'), part(when));
+    } else { el.className = 'stag no'; el.title = ''; el.textContent = 'Belum disimpan'; }
   }
 
   function totals(){ return active().reduce((a,v) => a + (S.counts[v]||0)*v, 0); }
@@ -392,7 +419,7 @@ body{margin:0}
           if (existing) label = existing; else S.labels.push(label);
           S.lastLabel = label;
           S.history.unshift({ at: Date.now(), label, counts: Object.assign({}, S.counts), total: t });
-          S.history = S.history.slice(0, 300); save(); closeSheet(); toast('Tersimpan: ' + label);
+          S.history = S.history.slice(0, 300); save(); closeSheet(); updateStatus(); toast('Tersimpan: ' + label);
         };
       });
   });
@@ -476,7 +503,7 @@ body{margin:0}
           if (b.dataset.copy){ const h = S.history[+b.dataset.copy]; const txt = summary(h.counts, new Date(h.at));
             try { navigator.clipboard.writeText(txt).then(() => toast('Disalin'), () => toast('Gagal menyalin')); } catch(_){ toast('Gagal menyalin'); } }
           if (b.dataset.del){
-            if (b.dataset.armed){ S.history.splice(+b.dataset.del, 1); save(); openHistory(); }
+            if (b.dataset.armed){ S.history.splice(+b.dataset.del, 1); save(); updateStatus(); openHistory(); }
             else { b.dataset.armed = 1; b.textContent = 'Yakin?'; setTimeout(() => { if (b.isConnected){ delete b.dataset.armed; b.textContent = 'Hapus'; } }, 3000); }
           }
         };
